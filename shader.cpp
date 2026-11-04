@@ -1,10 +1,29 @@
 #include "shader.h"
 
+#define BLINN_PHONG
+// https://www.youtube.com/watch?v=KdDdljGtfeg&ab_channel=BrianWill
+
+// x^n (n >= 0) : 반복 제곱으로 powf 대체
+static float powi(float x, int n)
+{
+	float result = 1.0f;
+	while (n > 0)
+	{
+		if (n & 1) result *= x;
+		x *= x;
+		n >>= 1;
+	}
+	return result;
+}
 
 Shader::Shader()
 {
 	Identity(&world);
+	Identity(&resultTM);
+	Identity(&mvp);
 	shine = 1;
+	specpower = 1;
+	Ka = 0.3f;
 }
 
 Shader::~Shader()
@@ -18,11 +37,18 @@ void Shader::setLight(const Vec& pos, const Vec& at, const Color& C, float _shin
 	light.dir = (at-pos).norm();
 	light.color = C;
 	shine = _shine;
+
+#ifdef BLINN_PHONG
+	specpower = (int)(shine * 2 + 0.5f);
+#else
+	specpower = (int)(shine + 0.5f);
+#endif
 }
 
 void Shader::setWorld(const MAT& mat)
 {
 	world = mat;
+	mvp = world * resultTM;
 }
 
 void Shader::setView(const Vec& pos, const Vec& at, const Vec& up)
@@ -45,76 +71,67 @@ void Shader::setViewport(float x, float y, float w, float h, float minz, float m
 	MatrixSetViewPort(&viewport, 0, 0, SCREEN_XSIZE, SCREEN_YSIZE, 0, 1);
 
 	resultTM = view * projection * viewport;
+	mvp = world * resultTM;
 }
 
-Vec Shader::wvp(const Vec& vec) 
+Vec Shader::transformPosition(const Vec& pos)
 {
-	Vec ret;
-	ret = world * vec;
-	ret = view * ret;
-	ret = projection * ret;
-	return ret;
+	return mvp * pos;
 }
 
-Vertex Shader::wvp(const Vertex& vtx)
+Vec Shader::transformWorld(const Vec& pos)
 {
-	Vertex ret;
-	ret.pos = world * vtx.pos;
-	ret.normal = world * vtx.normal;
-	ret.worldpos = ret.pos;
-	ret.pos = view * ret.pos;
-	ret.pos = projection * ret.pos;
+	return world * pos;
+}
 
-	return ret;
+Vec Shader::transformNormal(const Vec& n)
+{
+	// 방향 벡터이므로 이동 성분(_41~_43)은 제외
+	Vec ret(
+		n.x * world._11 + n.y * world._21 + n.z * world._31,
+		n.x * world._12 + n.y * world._22 + n.z * world._32,
+		n.x * world._13 + n.y * world._23 + n.z * world._33);
+	return ret.norm();
 }
 
 Vertex Shader::vertexShader(const Vertex& vtx)
 {
-	MAT tm = world * resultTM;
 	Vertex ret;
 
-	ret.pos = tm * vtx.pos;
-	ret.normal = world * vtx.normal;
-	ret.normal.norm();
-
-	ret.worldpos = world * vtx.pos;
+	ret.pos = transformPosition(vtx.pos);
+	ret.normal = transformNormal(vtx.normal);
+	ret.worldpos = transformWorld(vtx.pos);
 	ret.uv = vtx.uv;
 
 	return ret;
 }
 
-#define BLINN_PHONG
-// https://www.youtube.com/watch?v=KdDdljGtfeg&ab_channel=BrianWill
-
-Color Shader::pixelShader(const float& Ka, const Color& Kd, const Color& Ks)
+Color Shader::pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo) const
 {
-	Color ambient, diffuse, specular;
-	ambient = pixel.color * Ka;
+	Color ambient = albedo * Ka;
 
-	// lambert 
-	diffuse = Kd * pixel.color * saturate(-(light.dir.dot(pixel.normal)));
+	// lambert
+	float NdotL = saturate(-(light.dir.dot(N)));
+	if (NdotL <= 0.0f)
+		return ambient;	// 빛을 등진 면은 diffuse/specular 없음
+
+	Color diffuse = light.color * albedo * NdotL;
+	Color specular;
 
 #ifdef BLINN_PHONG
-	Vec view = (camerapos - pixel.world_pos).norm();
+	Vec view = (camerapos - worldpos).norm();
 	Vec h = (view - light.dir).norm();
-	specular = Ks * powf(saturate(h.dot(pixel.normal)), shine * 2);
+	specular = light.color * powi(saturate(h.dot(N)), specpower);
 
 #else
-	Vec view = (camerapos - pixel.world_pos).norm();
+	Vec view = (camerapos - worldpos).norm();
 
 	// Reflect Vector : R = 2 * N * ( L dot N ) - L
-	Vec ref = reflect(-light.dir, pixel.normal);
+	Vec ref = reflect(-light.dir, N);
 	ref.norm();
-	specular = Ks * powf(saturate(ref.dot(view)), shine);
+	specular = light.color * powi(saturate(ref.dot(view)), specpower);
 
 #endif
 
 	return ambient + diffuse + specular;
-}
-
-void Shader::setPixel(const Vec& _n, const Vec& _w, const Color& _c)
-{
-	pixel.normal = _n; 
-	pixel.world_pos = _w; 
-	pixel.color = _c;
 }

@@ -1,15 +1,6 @@
-#pragma once
+﻿#pragma once
 
 #include "predef.h"
-
-struct Pixel
-{
-public:
-	Vec normal;
-	Vec world_pos;
-	Color color;
-};
-
 
 class Shader
 {
@@ -20,15 +11,17 @@ public:
 	MAT projection;
 	MAT viewport;
 
-	MAT resultTM;
+	MAT resultTM;	// view * projection * viewport
+	MAT mvp;		// world * resultTM (setWorld에서 프레임당 1회 계산)
 
 	Light light;
 
 	Vec camerapos;
-	Pixel pixel;
 
 	Color specolor;
 	float shine;
+	int specpower;	// 정수 지수 (반복 제곱으로 powf 대체)
+	float Ka;
 
 public :
 	Shader();
@@ -41,11 +34,11 @@ public :
 	void setProjection(float fovy, float aspect, float n, float f);
 	void setViewport(float x, float y, float w, float h, float minz, float maxz);
 
-	Vec wvp(const Vec& vec);
-	Vertex wvp(const Vertex& vtx);
+	Vec transformPosition(const Vec& pos);	// local -> clip (viewport 포함)
+	Vec transformWorld(const Vec& pos);		// local -> world
+	Vec transformNormal(const Vec& n);		// local -> world, 정규화
 
 	Vertex vertexShader(const Vertex& vtx);
 
-	Color pixelShader(const float& Ka, const Color& Kd, const Color& Ks);
-	void setPixel(const Vec& _n, const Vec& _w, const Color& _c);
+	Color pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo) const;
 };

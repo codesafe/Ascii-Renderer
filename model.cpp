@@ -4,14 +4,20 @@
 Model::Model()
 {
 	vertexnum = 0;
+	normalnum = 0;
 	facenum = 0;
+	uvnum = 0;
 	vertex = nullptr;
+	normal = nullptr;
+	uv = nullptr;
 	face = nullptr;
 }
 
 Model::~Model()
 {
 	delete[] vertex;
+	delete[] normal;
+	delete[] uv;
 	delete[] face;
 }
 

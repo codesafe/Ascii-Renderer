@@ -1,4 +1,4 @@
-#include "renderer.h"
+﻿#include "renderer.h"
 
 #define USE_DRAGON
 
@@ -22,8 +22,12 @@ void Renderer::init()
 	//model.LoadModel("b.obj");
 #endif
 
+	clipPos.resize(model.vertexnum);
+	worldPos.resize(model.vertexnum);
+	worldNormal.resize(model.normalnum);
+
 	float aspect = (float)SCREEN_XSIZE / (float)SCREEN_YSIZE;
-	float fov = 45.f;
+	float fov = 30.f;
 
 	// Camera
 #ifdef USE_DRAGON
@@ -31,8 +35,8 @@ void Renderer::init()
 	Vec at(0, 0.5f, 1);
 	Vec up(0, 1, 0);
 #else
-	Vec eye(0, 0.5f, -5);
-	Vec at(0, 0.5f, 1);
+	Vec eye(0, 0, -15);
+	Vec at(0, 0, 0);
 	Vec up(0, 1, 0);
 #endif
 	shader.setView(eye, at, up);
@@ -43,7 +47,7 @@ void Renderer::init()
 #ifdef USE_DRAGON
 	shader.setLight(lpos, Vec(0,0,0), Color(1, 0.5f, 0.4f), 512);
 #else
-	shader.setLight(lpos, Vec(0, 0, 0), Color(1, 1, 1), 20);
+	shader.setLight(lpos, Vec(0, 0, 0), Color(1, 0, 0), 20);
 #endif
 }
 
@@ -56,11 +60,16 @@ void Renderer::render()
 {
 	static float r = 0.0f;
 
-	MAT rot;
-	Identity(&rot);
-	MatrixRotationY(&rot, r * _DEGREE);
+	MAT rotx, roty, rotz;
+	Identity(&rotx);
+	Identity(&roty);
+	Identity(&rotz);
+	MatrixRotationX(&rotx, r * _DEGREE);
+	MatrixRotationY(&roty, r * _DEGREE);
+	MatrixRotationY(&rotz, r * _DEGREE);
 	r += 0.5f;
-	shader.setWorld(rot);
+
+	shader.setWorld(rotx * roty * rotz);
 
 // 	Vec lpos = Vec(4, -3, -3.0f);
 // 	lpos = rot * lpos;
@@ -68,22 +77,27 @@ void Renderer::render()
 // 	r += 1;
 
 
+	// 공유 정점은 face마다 다시 변환하지 않고 한 번만 변환한다
+	for (int i = 0; i < model.vertexnum; i++)
+	{
+		clipPos[i] = shader.transformPosition(model.vertex[i]);
+		worldPos[i] = shader.transformWorld(model.vertex[i]);
+	}
+
+	for (int i = 0; i < model.normalnum; i++)
+		worldNormal[i] = shader.transformNormal(model.normal[i]);
+
 	for (int i = 0; i < model.facenum * 3; i+=3)
 	{
-		Vertex v1, v2, v3;
- 		v1.pos = model.GetVertex(i + 0);
- 		v2.pos = model.GetVertex(i + 1);
- 		v3.pos = model.GetVertex(i + 2);
+		ScreenVertex sv[3];
+		for (int k = 0; k < 3; k++)
+		{
+			const Face& f = model.face[i + k];
+			sv[k] = Raster::project(clipPos[f.vertex], worldPos[f.vertex], worldNormal[f.normal], model.uv[f.uv]);
+		}
 
-		v1.normal = model.GetNormal(i + 0);
-		v2.normal = model.GetNormal(i + 1);
-		v3.normal = model.GetNormal(i + 2);
-
-		v1.uv = model.GetUV(i + 0);
-		v2.uv = model.GetUV(i + 1);
-		v3.uv = model.GetUV(i + 2);
-
-		raster.drawtriangle(shader, v3, v2, v1);
+		//raster.drawTriangleOutline(v3, v2, v1, 0xffffffff);
+		raster.drawtriangle(shader, sv[2], sv[1], sv[0]);
 	}
 
 	//raster.postprocess();

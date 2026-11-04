@@ -1,5 +1,7 @@
-#ifndef RENDERER_H
+﻿#ifndef RENDERER_H
 #define RENDERER_H
+
+#include <vector>
 
 #include "predef.h"
 #include "raster.h"
@@ -18,6 +20,11 @@ private:
 
 
 	Shader shader;
+
+	// 프레임당 1회 변환한 정점 캐시 (face 인덱스로 참조)
+	std::vector<Vec> clipPos;
+	std::vector<Vec> worldPos;
+	std::vector<Vec> worldNormal;
 
 	bool togglev;
 public :

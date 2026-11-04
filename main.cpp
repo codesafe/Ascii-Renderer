@@ -18,7 +18,103 @@
 #pragma comment (lib,"SDL2.lib")
 #pragma comment (lib,"SDL2main.lib")
 
+const int SCREEN_FPS = 60;
+const int SCREEN_TICKS_PER_FRAME = 1000 / SCREEN_FPS;
 
+class LTimer
+{
+public:
+	LTimer();
+
+	void start();
+	void stop();
+	void pause();
+	void unpause();
+
+	Uint32 getTicks();
+
+	bool isStarted();
+	bool isPaused();
+
+private:
+	Uint32 mStartTicks;
+	Uint32 mPausedTicks;
+	bool mPaused;
+	bool mStarted;
+};
+
+LTimer::LTimer()
+{
+	mStartTicks = 0;
+	mPausedTicks = 0;
+
+	mPaused = false;
+	mStarted = false;
+}
+
+void LTimer::start()
+{
+	mStarted = true;
+	mPaused = false;
+	mStartTicks = SDL_GetTicks();
+	mPausedTicks = 0;
+}
+
+void LTimer::stop()
+{
+	mStarted = false;
+	mPaused = false;
+	mStartTicks = 0;
+	mPausedTicks = 0;
+}
+
+void LTimer::pause()
+{
+	if (mStarted && !mPaused)
+	{
+		mPaused = true;
+		mPausedTicks = SDL_GetTicks() - mStartTicks;
+		mStartTicks = 0;
+	}
+}
+
+void LTimer::unpause()
+{
+	if (mStarted && mPaused)
+	{
+		mPaused = false;
+		mStartTicks = SDL_GetTicks() - mPausedTicks;
+		mPausedTicks = 0;
+	}
+}
+
+Uint32 LTimer::getTicks()
+{
+	Uint32 time = 0;
+	if (mStarted)
+	{
+		if (mPaused)
+		{
+			time = mPausedTicks;
+		}
+		else
+		{
+			time = SDL_GetTicks() - mStartTicks;
+		}
+	}
+
+	return time;
+}
+
+bool LTimer::isStarted()
+{
+	return mStarted;
+}
+
+bool LTimer::isPaused()
+{
+	return mPaused && mStarted;
+}
 
 ////////////////////////////////////////////////////////////////////////
 
@@ -37,7 +133,6 @@ int main(int argc, char* argv[])
 		renderer.clearscreen();
 		renderer.render();
 
-		ascii.clearscreen();
 		ascii.render(renderer.getscreenbuffer());
 	}
 
@@ -58,7 +153,7 @@ int main(int argc, char* argv[])
 		SCREEN_XSIZE, SCREEN_YSIZE, 0);
 		//SDL_WINDOW_RESIZABLE);
 
-	SDL_Renderer* sdl_renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC);
+	SDL_Renderer* sdl_renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
 
 	SDL_RenderSetLogicalSize(sdl_renderer, SCREEN_XSIZE, SCREEN_YSIZE);
 	SDL_RenderSetIntegerScale(sdl_renderer, SDL_TRUE);
@@ -66,6 +161,8 @@ int main(int argc, char* argv[])
 	SDL_Texture* screen_texture = SDL_CreateTexture(sdl_renderer,
 		SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING,
 		SCREEN_XSIZE, SCREEN_YSIZE);
+
+	LTimer capTimer;
 
 	////////////////////////////////////////////////////////////////////////
 
@@ -79,6 +176,8 @@ int main(int argc, char* argv[])
 
 	while (1)
 	{
+		capTimer.start();
+
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
 		{
@@ -128,10 +227,13 @@ int main(int argc, char* argv[])
 		SDL_RenderPresent(sdl_renderer);
 
 #ifdef ASCII_RENDER
-		ascii.clearscreen();
 		ascii.render(renderer.getscreenbuffer());
 #endif
-
+		int frameTicks = capTimer.getTicks();
+		if (frameTicks < SCREEN_TICKS_PER_FRAME)
+		{
+			SDL_Delay(SCREEN_TICKS_PER_FRAME - frameTicks);
+		}
 	}
 
 	return 0;

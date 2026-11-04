@@ -1,4 +1,4 @@
-#ifndef PREDEF_H
+﻿#ifndef PREDEF_H
 #define PREDEF_H
 
 #pragma warning(disable: 4996)
@@ -10,10 +10,11 @@
 #define	_PI			3.141592f
 #define _DEGREE		(3.141592f / 180.0f)
 
-#define SCREEN_XSIZE	580
+//#define SCREEN_XSIZE	640
+#define SCREEN_XSIZE	230
 #define SCREEN_YSIZE	(int)(SCREEN_XSIZE * 0.5625f)
-#define MIN_Z		3
-#define MAX_Z		100
+#define MIN_Z		0.1
+#define MAX_Z		300
 
 #define ASCII_XSIZE		160
 #define ASCII_YSIZE		40
@@ -67,6 +68,7 @@ struct TEXTURE
 {
 	int w, h, pitch;
 	unsigned char* image;
+	unsigned int* texels;	// 로드 시 PACK_RGB 형식(32bit)으로 변환해 둔 픽셀
 };
 
 struct UV
@@ -82,9 +84,10 @@ struct Color
 	Color(float _r, float _g, float _b, float _a = 1.0f) :r(_r), g(_g), b(_b), a(_a) {}
 	Color(int color)
 	{
-		r = (float)UNPACK_R(color) / 255.f;
-		g = (float)UNPACK_G(color) / 255.f;
-		b = (float)UNPACK_B(color) / 255.f;
+		const float inv255 = 1.0f / 255.f;
+		r = (float)UNPACK_R(color) * inv255;
+		g = (float)UNPACK_G(color) * inv255;
+		b = (float)UNPACK_B(color) * inv255;
 		a = 1;
 	}
 
@@ -107,11 +110,11 @@ struct Color
 		return Color(r * w.r, g * w.g, b * w.b, a * w.a);
 	}
 
-	operator unsigned int()
+	operator unsigned int() const
 	{
-		unsigned int R = (unsigned int)round(saturate(r) * 255);
-		unsigned int G = (unsigned int)round(saturate(g) * 255);
-		unsigned int B = (unsigned int)round(saturate(b) * 255);
+		unsigned int R = (unsigned int)(saturate(r) * 255 + 0.5f);
+		unsigned int G = (unsigned int)(saturate(g) * 255 + 0.5f);
+		unsigned int B = (unsigned int)(saturate(b) * 255 + 0.5f);
 		return R << 24 | G << 16 | B << 8 | 0xff;
 	}
 };
@@ -123,6 +126,18 @@ struct Vertex
 	Vec worldpos;
 	UV uv;
 	float rhw;
+};
+
+// perspective divide 이후 래스터라이저 입력
+// 원근 보정 보간을 위해 속성은 미리 rhw(1/w)를 곱해 둔다.
+struct ScreenVertex
+{
+	float x, y, z;
+	float w;
+	float rhw;
+	UV uv;			// uv * rhw
+	Vec normal;		// normal * rhw
+	Vec worldpos;	// worldpos * rhw
 };
 
 struct Face

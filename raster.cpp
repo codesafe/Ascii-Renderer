@@ -20,16 +20,25 @@ Raster::Raster()
 	togglev = false;
 	screenbuffer = nullptr;
 	zbuffer = nullptr;
+	texture = nullptr;
 }
 
 Raster::~Raster()
 {
 	delete[] screenbuffer;
+	delete[] zbuffer;
+
+	if (texture)
+	{
+		delete[] texture->image;
+		delete[] texture->texels;
+		delete texture;
+	}
 }
 
 void Raster::init()
 {
-	screenbuffer = new unsigned int[SCREEN_XSIZE * SCREEN_YSIZE * 4];
+	screenbuffer = new unsigned int[SCREEN_XSIZE * SCREEN_YSIZE];
 	zbuffer = new float[SCREEN_XSIZE * SCREEN_YSIZE];
 	//texture = loadtexture("texture.bmp");
 	texture = loadtexture("gold.bmp");
@@ -38,9 +47,7 @@ void Raster::init()
 void Raster::clearscreen()
 {
 	memset((char*)screenbuffer, 0, sizeof(int) * SCREEN_XSIZE * SCREEN_YSIZE);
-
-	for (int i = 0; i < SCREEN_XSIZE * SCREEN_YSIZE; i++)
-		zbuffer[i] = 1.0f; // -1 ~ +1
+	std::fill(zbuffer, zbuffer + SCREEN_XSIZE * SCREEN_YSIZE, 1.0f); // 0(near) ~ 1(far)
 }
 
 unsigned int* Raster::getscreenbuffer()
@@ -48,37 +55,30 @@ unsigned int* Raster::getscreenbuffer()
 	return screenbuffer;
 }
 
-void Raster::drawpoint(int x, int y, float z, int color)
+// depth test 통과 후 호출 : z는 0(near) ~ 1(far)
+static inline void writepixel(unsigned int* screenbuffer, float* zbuffer, int idx, float z, int color)
 {
-	if (x > SCREEN_XSIZE || x < 0) return;
-	if (y > SCREEN_YSIZE || y < 0) return;
+	zbuffer[idx] = z;
 
 #ifndef DRAW_DEPTH
-
-	if (zbuffer[x + y * SCREEN_XSIZE] >= z)
-	{
-		z = z > 1 ? 1 : z;
-		z = z < 0 ? 0 : z;
-		zbuffer[x + y * SCREEN_XSIZE] = z;
-		screenbuffer[(int)x + (int)y * SCREEN_XSIZE] = color;
-
-	}
+	screenbuffer[idx] = color;
 #else
+	z = z > 1 ? 1 : z;
+	z = z < 0 ? 0 : z;
 
-	if (zbuffer[x + y * SCREEN_XSIZE] >= z)
-	{
-		//screenbuffer[(int)x + (int)y * SCREEN_XSIZE] = color;
-		zbuffer[x + y * SCREEN_XSIZE] = z;
-
-		z = z > 1 ? 1 : z;
-		z = z < 0 ? 0 : z;
-
-		int depth_color = (int)lerp(255, 0, z);
-		color = depth_color << 24 | depth_color << 16 | depth_color << 8 | 0xff;
-		screenbuffer[(int)x + (int)y * SCREEN_XSIZE] = color;
-	}
-
+	int depth_color = (int)lerp(255, 0, z);
+	screenbuffer[idx] = depth_color << 24 | depth_color << 16 | depth_color << 8 | 0xff;
 #endif
+}
+
+void Raster::drawpoint(int x, int y, float z, int color)
+{
+	if (x >= SCREEN_XSIZE || x < 0) return;
+	if (y >= SCREEN_YSIZE || y < 0) return;
+
+	int idx = x + y * SCREEN_XSIZE;
+	if (z < zbuffer[idx])
+		writepixel(screenbuffer, zbuffer, idx, z, color);
 }
 
 void Raster::drawline(float x1, float y1, float x2, float y2, int color) 
@@ -139,195 +139,175 @@ float Raster::edge(const Vec& a, const Vec& b, const Vec& c)
 	return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
 }
 
-Vec Raster::getfacenormal(Vec& v0, Vec& v1, Vec& v2)
+// clip space -> screen space
+// 원근 보정 보간에 쓰는 속성은 여기서 미리 rhw를 곱해 둔다. (픽셀마다 곱하지 않도록)
+ScreenVertex Raster::project(const Vec& clippos, const Vec& worldpos, const Vec& normal, const UV& uv)
 {
-	// Calculate triangle normal for backface culling
-	Vec s1 = v0 - v2;
-	Vec s2 = v0 - v1;
+	ScreenVertex sv;
+	float rhw = 1.0f / clippos.w;
 
-	Vec facenormal;
-	Cross(&facenormal, s1, s2);
-	facenormal.norm();
-	return facenormal;
+	sv.x = clippos.x * rhw;
+	sv.y = clippos.y * rhw;
+	sv.z = clippos.z * rhw;
+	sv.w = clippos.w;
+	sv.rhw = rhw;
+
+	sv.uv.u = uv.u * rhw;
+	sv.uv.v = uv.v * rhw;
+	sv.normal = normal * rhw;
+	sv.worldpos = worldpos * rhw;
+	return sv;
 }
 
-
-void Raster::drawtriangle(Shader& shader, Vertex& _v1, Vertex& _v2, Vertex& _v3)
+void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3)
 {
-	Vertex v1 = shader.vertexShader(_v1);
-	Vertex v2 = shader.vertexShader(_v2);
-	Vertex v3 = shader.vertexShader(_v3);
-
-	Vec p1 = v1.pos;
-	Vec p2 = v2.pos;
-	Vec p3 = v3.pos;
-
-	PerspectiveDivide(&p1, p1);
-	PerspectiveDivide(&p2, p2);
-	PerspectiveDivide(&p3, p3);
-
-	// back face cull
-	Vec facenormal = getfacenormal(p1, p2, p3);
-	Vec t = Vec(0, 0, 1.0f);
-	if (facenormal.dot(t) < 0)
+	// near plane 뒤에 있는 정점이 있으면 버린다 (clipping 미구현)
+	if (v1.w < (float)MIN_Z || v2.w < (float)MIN_Z || v3.w < (float)MIN_Z)
 		return;
 
-	float y1 = p1.y;
-	float y2 = p2.y;
-	float y3 = p3.y;
+	Vec p1(v1.x, v1.y, v1.z);
+	Vec p2(v2.x, v2.y, v2.z);
+	Vec p3(v3.x, v3.y, v3.z);
 
-	float x1 = p1.x;
-	float x2 = p2.x;
-	float x3 = p3.x;
-
-	int minx = (int)ceil(min(min(x1, x2) - 0.5f, x3) - 0.5f);
-	int maxx = (int)ceil(max(max(x1, x2) + 0.5f, x3) + 0.5f);
-	int miny = (int)ceil(min(min(y1, y2) - 0.5f, y3) - 0.5f);
-	int maxy = (int)ceil(max(max(y1, y2) + 0.5f, y3) + 0.5f);
-
-	float minu = min(min(v1.uv.u, v2.uv.u), v3.uv.u);
-	float maxu = max(max(v1.uv.u, v2.uv.u), v3.uv.u);
-	float minv = min(min(v1.uv.v, v2.uv.v), v3.uv.v);
-	float maxv = max(max(v1.uv.v, v2.uv.v), v3.uv.v);
-
+	// back face cull : 2D 부호 면적이 음수(또는 0)면 뒷면/퇴화 삼각형
 	float area = edge(p1, p2, p3);
+	if (area <= 0)
+		return;
+
+	int minx = (int)floorf(Min(p1.x, p2.x, p3.x));
+	int maxx = (int)ceilf(Max(p1.x, p2.x, p3.x)) + 1;
+	int miny = (int)floorf(Min(p1.y, p2.y, p3.y));
+	int maxy = (int)ceilf(Max(p1.y, p2.y, p3.y)) + 1;
 
 	minx = minx < 0 ? 0 : minx;
 	miny = miny < 0 ? 0 : miny;
 	maxx = maxx > SCREEN_XSIZE ? SCREEN_XSIZE : maxx;
 	maxy = maxy > SCREEN_YSIZE ? SCREEN_YSIZE : maxy;
 
-	v1.uv.u = v1.uv.u / p1.w;
-	v1.uv.v = v1.uv.v / p1.w;
+	if (minx >= maxx || miny >= maxy)
+		return;
 
-	v2.uv.u = v2.uv.u / p2.w;
-	v2.uv.v = v2.uv.v / p2.w;
+	float invArea = 1.0f / area;
 
-	v3.uv.u = v3.uv.u / p3.w;
-	v3.uv.v = v3.uv.v / p3.w;
+	// edge function
+	// https://www.scratchapixel.com/lessons/3d-basic-rendering/rasterization-practical-implementation/rasterization-stage.html
+	// edge(a, b, p)는 p에 대해 선형이므로 x가 1 증가하면 (b.y - a.y), y가 1 증가하면 -(b.x - a.x) 만큼 변한다.
+	// 픽셀마다 edge()를 다시 계산하지 않고 덧셈으로 갱신한다.
+	float A0 = p3.y - p2.y, B0 = -(p3.x - p2.x);
+	float A1 = p1.y - p3.y, B1 = -(p1.x - p3.x);
+	float A2 = p2.y - p1.y, B2 = -(p2.x - p1.x);
 
-	float rhw1 = 1.0f / p1.w;
-	float rhw2 = 1.0f / p2.w;
-	float rhw3 = 1.0f / p3.w;
+	Vec start((float)minx, (float)miny, 0, 1);
+	float w0row = edge(p2, p3, start);
+	float w1row = edge(p3, p1, start);
+	float w2row = edge(p1, p2, start);
 
 	for (int y = miny; y < maxy; y++)
 	{
-		for (int x = minx; x < maxx; x++)
-		{
-			Vec p((float)x, (float)y, 0, 1);
-			float w0 = edge(p2, p3, p);
-			float w1 = edge(p3, p1, p);
-			float w2 = edge(p1, p2, p);
+		float w0 = w0row;
+		float w1 = w1row;
+		float w2 = w2row;
+		int idx = minx + y * SCREEN_XSIZE;
 
+		bool draw = false;
+		for (int x = minx; x < maxx; x++, idx++, w0 += A0, w1 += A1, w2 += A2)
+		{
+			// 점 p가 삼각형 내부에 있는지 확인
+			// w0, w1, w2가 모두 양수이면 삼각형 내부에 있다.
+			// w0, w1, w2는 각각 p1, p2, p3를 지나는 선분의 외적값이다.
 			if (w0 >= 0 && w1 >= 0 && w2 >= 0)
 			{
-				w0 /= area;
-				w1 /= area;
-				w2 /= area;
+				draw = true;
 
-				float w = 1.0f / (rhw1 * w0 + rhw2 * w1 + rhw3 * w2);
+				float b0 = w0 * invArea;
+				float b1 = w1 * invArea;
+				float b2 = w2 * invArea;
 
-				float u = v1.uv.u * w0 + v2.uv.u * w1 + v3.uv.u * w2;
-				float v = v1.uv.v * w0 + v2.uv.v * w1 + v3.uv.v * w2;
-				float z = p1.z * w0 + p2.z * w1 + p3.z * w2;
+				// early-z : 가려진 픽셀은 텍스처/라이팅 계산 전에 버린다
+				float z = p1.z * b0 + p2.z * b1 + p3.z * b2;
+				if (z >= zbuffer[idx])
+					continue;
 
-				u *= w;
-				v *= w;
+				float w = 1.0f / (v1.rhw * b0 + v2.rhw * b1 + v3.rhw * b2);
 
-				int color = readtexel(u, v);
-				Vec N = (v1.normal * rhw1 * w0 + v2.normal * rhw2 * w1 + v3.normal * rhw3 * w2) * w;
+				float u = (v1.uv.u * b0 + v2.uv.u * b1 + v3.uv.u * b2) * w;
+				float v = (v1.uv.v * b0 + v2.uv.v * b1 + v3.uv.v * b2) * w;
+
+				Color albedo = readtexel(u, v);
+				Vec N = (v1.normal * b0 + v2.normal * b1 + v3.normal * b2) * w;
 				N.norm();
-				Vec W = (v1.worldpos * rhw1 * w0 + v2.worldpos * rhw2 * w1 + v3.worldpos * rhw3 * w2) * w;
-				//W.norm();
+				Vec W = (v1.worldpos * b0 + v2.worldpos * b1 + v3.worldpos * b2) * w;
 
-				shader.setPixel(N, W, color);
-
-				float Ka = 0.3f;
-				Color Kd = shader.light.color;
-				Color Ks = shader.light.color;
-				color = shader.pixelShader(Ka, Kd, Ks);
-
-				drawpoint(x, y, z, color);
+				unsigned int color = shader.pixelShader(N, W, albedo);
+				writepixel(screenbuffer, zbuffer, idx, z, (int)color);
 			}
+			else if(draw == true)
+				break;
 		}
-	}
 
+		w0row += B0;
+		w1row += B1;
+		w2row += B2;
+	}
 }
 
 int Raster::gettexturepixel(int x, int y)
 {
-	int color = 0xffffffff;
-
 	x = x < 0 ? 0 : x;
-	x = x > texture->w ? texture->w : x;
+	x = x >= texture->w ? texture->w - 1 : x;
 	y = y < 0 ? 0 : y;
-	y = y > texture->h ? texture->h : y;
+	y = y >= texture->h ? texture->h - 1 : y;
 
-	int b = texture->image[y * texture->pitch + (x * 3 + 0)];
-	int g = texture->image[y * texture->pitch + (x * 3 + 1)];
-	int r = texture->image[y * texture->pitch + (x * 3 + 2)];
-
-	color = PACK_RGB(r, g, b);
-	return color;
+	return (int)texture->texels[y * texture->w + x];
 }
 
-int Raster::readtexel(float u, float v)
+Color Raster::readtexel(float u, float v)
 {
-#if 1
-
 #ifdef BILINEAR_TEXTURE
-	int x = (int)(u * texture->w);
-	int y = (int)(v * texture->h);
+	float fx = u * texture->w;
+	float fy = v * texture->h;
+	float flx = floorf(fx);
+	float fly = floorf(fy);
 
-	if (x >= texture->w) x = texture->w - 1;
-	if (y >= texture->h) y = texture->h - 1;
+	// fmod 대신 소수부를 직접 계산
+	float wu = fx - flx;
+	float wv = fy - fly;
 
-	float wu, wv, w[2][2];
-	float r, g, b;
-	int c[2][2];
+	int x0 = (int)flx;
+	int y0 = (int)fly;
+	int x1 = x0 + 1;
+	int y1 = y0 + 1;
 
-	wu = (float)fmod(u * texture->w, 1.0f);
-	wv = (float)fmod(v * texture->h, 1.0f);
+	int maxx = texture->w - 1;
+	int maxy = texture->h - 1;
+	x0 = x0 < 0 ? 0 : (x0 > maxx ? maxx : x0);
+	x1 = x1 < 0 ? 0 : (x1 > maxx ? maxx : x1);
+	y0 = y0 < 0 ? 0 : (y0 > maxy ? maxy : y0);
+	y1 = y1 < 0 ? 0 : (y1 > maxy ? maxy : y1);
 
-	w[0][0] = (1.0f - wu) * (1.0f - wv);
-	w[0][1] = wu * (1.0f - wv);
-	w[1][0] = (1.0f - wu) * wv;
-	w[1][1] = wu * wv;
+	const unsigned int* row0 = texture->texels + y0 * texture->w;
+	const unsigned int* row1 = texture->texels + y1 * texture->w;
+	unsigned int c00 = row0[x0];
+	unsigned int c01 = row0[x1];
+	unsigned int c10 = row1[x0];
+	unsigned int c11 = row1[x1];
 
-	c[0][0] = gettexturepixel(x, y);
-	c[0][1] = gettexturepixel(x + 1, y);
-	c[1][0] = gettexturepixel(x, y + 1);
-	c[1][1] = gettexturepixel(x + 1, y + 1);
+	// 0~255 -> 0~1 변환까지 가중치에 미리 곱해 둔다
+	const float inv255 = 1.0f / 255.f;
+	float w00 = (1.0f - wu) * (1.0f - wv) * inv255;
+	float w01 = wu * (1.0f - wv) * inv255;
+	float w10 = (1.0f - wu) * wv * inv255;
+	float w11 = wu * wv * inv255;
 
-	r = UNPACK_R(c[0][0]) * w[0][0] + UNPACK_R(c[0][1]) * w[0][1] + UNPACK_R(c[1][0]) * w[1][0] + UNPACK_R(c[1][1]) * w[1][1];
-	g = UNPACK_G(c[0][0]) * w[0][0] + UNPACK_G(c[0][1]) * w[0][1] + UNPACK_G(c[1][0]) * w[1][0] + UNPACK_G(c[1][1]) * w[1][1];
-	b = UNPACK_B(c[0][0]) * w[0][0] + UNPACK_B(c[0][1]) * w[0][1] + UNPACK_B(c[1][0]) * w[1][0] + UNPACK_B(c[1][1]) * w[1][1];
+	float r = UNPACK_R(c00) * w00 + UNPACK_R(c01) * w01 + UNPACK_R(c10) * w10 + UNPACK_R(c11) * w11;
+	float g = UNPACK_G(c00) * w00 + UNPACK_G(c01) * w01 + UNPACK_G(c10) * w10 + UNPACK_G(c11) * w11;
+	float b = UNPACK_B(c00) * w00 + UNPACK_B(c01) * w01 + UNPACK_B(c10) * w10 + UNPACK_B(c11) * w11;
 
-	int color = PACK_RGB((int)r, (int)g, (int)b);
-	return color;
+	return Color(r, g, b);
 #else
 	int x = (int)(u * texture->w);
 	int y = (int)(v * texture->h);
-	int color = gettexturepixel(x, y);
-	return color;
-#endif
-
-#else
-	if (u < 0 || u > 1) return 0x00ff00ff;
-	if (v < 0 || v > 1) return 0x00ff00ff;
-
-	int color = 0xffffffff;
-	int x = (int)(u * texture->w);
-	int y = (int)(v * texture->h);
-
-	int b = texture->image[y * texture->pitch + (x * 3 + 0)];
-	int g = texture->image[y * texture->pitch + (x * 3 + 1)];
-	int r = texture->image[y * texture->pitch + (x * 3 + 2)];
-
-	//memcpy(&color, texture->image + tv * texture->pitch + tu * 3, 3);
-	color = r << 24 | g << 16 | b << 8 | 0xff;
-	return color;
-
+	return Color(gettexturepixel(x, y));
 #endif
 }
 
@@ -346,7 +326,10 @@ TEXTURE* Raster::loadtexture(const char* fname)
 	fread(&bm, 1, sizeof(bm), fp);
 	fseek(fp, off, SEEK_SET);
 	if (bm.biBitCount != 24)
+	{
+		fclose(fp);
 		return NULL;
+	}
 
 	TEXTURE* pTexture = new TEXTURE;
 	pTexture->w = bm.biWidth;
@@ -361,13 +344,27 @@ TEXTURE* Raster::loadtexture(const char* fname)
 	}
 	fclose(fp);
 
+	// BGR 24bit -> PACK_RGB 32bit : 샘플링 시 바이트 단위 읽기/pack 생략
+	pTexture->texels = new unsigned int[pTexture->w * pTexture->h];
+	for (int y = 0; y < pTexture->h; y++)
+	{
+		const unsigned char* src = pTexture->image + y * pTexture->pitch;
+		for (int x = 0; x < pTexture->w; x++)
+		{
+			unsigned int b = src[x * 3 + 0];
+			unsigned int g = src[x * 3 + 1];
+			unsigned int r = src[x * 3 + 2];
+			pTexture->texels[y * pTexture->w + x] = PACK_RGB(r, g, b);
+		}
+	}
+
 	return pTexture;
 }
 
 int Raster::getpoint(int x, int y)
 {
-	if (x > SCREEN_XSIZE || x < 0) return 0;
-	if (y > SCREEN_YSIZE || y < 0) return 0;
+	if (x >= SCREEN_XSIZE || x < 0) return 0;
+	if (y >= SCREEN_YSIZE || y < 0) return 0;
 
 	return screenbuffer[(int)x + (int)y * SCREEN_XSIZE];
 }
