@@ -1,7 +1,8 @@
+#include <cmath>
 #include "shader.h"
 
-#define BLINN_PHONG
 // https://www.youtube.com/watch?v=KdDdljGtfeg&ab_channel=BrianWill
+// 투과 : Barre-Brisebois & Bouchard, "Approximating Translucency for a Fast, Cheap and Convincing Subsurface Scattering Look" (GDC 2011)
 
 // x^n (n >= 0) : 반복 제곱으로 powf 대체
 static float powi(float x, int n)
@@ -16,14 +17,29 @@ static float powi(float x, int n)
 	return result;
 }
 
+SSSMaterial::SSSMaterial()
+{
+	albedo = Color(1, 1, 1);
+	sigma = Color(100, 100, 100);	// 기본은 거의 불투명
+	wrap = 0;
+	distortion = 0;
+	transPower = 1;
+	transScale = 0;
+	transAmbient = 0;
+	F0 = 0.04f;
+	specpower = 40;
+	useTexture = true;
+}
+
 Shader::Shader()
 {
 	Identity(&world);
 	Identity(&resultTM);
 	Identity(&mvp);
-	shine = 1;
-	specpower = 1;
-	Ka = 0.3f;
+	lightnum = 0;
+	invModelSize = 1.0f;
+	Ka = 0.15f;
+	setMaterial(SSSMaterial());
 }
 
 Shader::~Shader()
@@ -31,18 +47,35 @@ Shader::~Shader()
 
 }
 
-void Shader::setLight(const Vec& pos, const Vec& at, const Color& C, float _shine)
+void Shader::setLight(int idx, const Vec& pos, const Vec& at, const Color& C)
 {
-	light.pos = pos;
-	light.dir = (at-pos).norm();
-	light.color = C;
-	shine = _shine;
+	if (idx < 0 || idx >= MAX_LIGHT)
+		return;
 
-#ifdef BLINN_PHONG
-	specpower = (int)(shine * 2 + 0.5f);
-#else
-	specpower = (int)(shine + 0.5f);
-#endif
+	light[idx].pos = pos;
+	light[idx].dir = (at-pos).norm();
+	light[idx].color = C;
+
+	if (idx + 1 > lightnum)
+		lightnum = idx + 1;
+}
+
+void Shader::setMaterial(const SSSMaterial& mat)
+{
+	material = mat;
+
+	// Beer-Lambert 투과율을 두께 256단계로 미리 계산 (픽셀마다 expf 3회 생략)
+	for (int i = 0; i < 256; i++)
+	{
+		float t = (float)i / 255.f;
+		transLUT[i] = Color(expf(-mat.sigma.r * t), expf(-mat.sigma.g * t), expf(-mat.sigma.b * t));
+	}
+}
+
+void Shader::setModelSize(float size)
+{
+	// 두께 1 = bounding box 대각선의 1/4 (대각선 전체로 나누면 값이 0 근처에 몰려 차이가 안 보인다)
+	invModelSize = size > 0 ? 4.0f / size : 1.0f;
 }
 
 void Shader::setWorld(const MAT& mat)
@@ -106,32 +139,49 @@ Vertex Shader::vertexShader(const Vertex& vtx)
 	return ret;
 }
 
-Color Shader::pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo) const
+Color Shader::pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo, float thickness) const
 {
-	Color ambient = albedo * Ka;
+	const SSSMaterial& m = material;
 
-	// lambert
-	float NdotL = saturate(-(light.dir.dot(N)));
-	if (NdotL <= 0.0f)
-		return ambient;	// 빛을 등진 면은 diffuse/specular 없음
+	Vec V = (camerapos - worldpos).norm();
 
-	Color diffuse = light.color * albedo * NdotL;
-	Color specular;
+	// Fresnel (Schlick) : 정면은 투과/확산, 비스듬한 면은 반사
+	float F = m.F0 + (1 - m.F0) * powi(1 - saturate(N.dot(V)), 5);
+	float kd = 1 - F;
 
-#ifdef BLINN_PHONG
-	Vec view = (camerapos - worldpos).norm();
-	Vec h = (view - light.dir).norm();
-	specular = light.color * powi(saturate(h.dot(N)), specpower);
+	// Blinn-Phong 정규화 계수 (n+8)/8π : F0가 작아도 하이라이트가 사라지지 않도록
+	float specNorm = (m.specpower + 8) / (8 * _PI);
 
-#else
-	Vec view = (camerapos - worldpos).norm();
+	// 두께에 따른 채널별 투과율 : 두꺼울수록 R, B가 먼저 사라져 녹색이 짙어진다
+	int ti = (int)(saturate(thickness) * 255.f + 0.5f);
+	Color T = albedo * transLUT[ti];
 
-	// Reflect Vector : R = 2 * N * ( L dot N ) - L
-	Vec ref = reflect(-light.dir, N);
-	ref.norm();
-	specular = light.color * powi(saturate(ref.dot(view)), specpower);
+	Color result = albedo * Ka;
 
-#endif
+	for (int i = 0; i < lightnum; i++)
+	{
+		const Light& lt = light[i];
+		Vec L = (lt.pos - worldpos).norm();		// 표면 -> 광원 (점광원)
+		float NdotL = N.dot(L);
 
-	return ambient + diffuse + specular;
+		// wrap diffuse
+		float wrapD = saturate((NdotL + m.wrap) / (1 + m.wrap));
+		Color diffuse = lt.color * albedo * wrapD;
+
+		// 투과 : 광원이 물체 뒤에 있고 시선과 마주볼수록 강하다
+		Vec Lt = L + N * m.distortion;
+		float lobe = powi(saturate(V.dot(-Lt)), m.transPower) * m.transScale;
+		Color transmit = lt.color * T * (lobe + m.transAmbient);
+
+		result = result + (diffuse + transmit) * kd;
+
+		if (NdotL > 0)
+		{
+			Vec H = (V + L).norm();
+			float spec = powi(saturate(H.dot(N)), m.specpower) * specNorm * F * NdotL;
+			result = result + lt.color * spec;
+		}
+	}
+
+	return result;
 }

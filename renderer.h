@@ -25,6 +25,7 @@ private:
 	std::vector<Vec> clipPos;
 	std::vector<Vec> worldPos;
 	std::vector<Vec> worldNormal;
+	std::vector<ScreenVertex> screenVerts;	// face 정점 (back pass / main pass 공용)
 
 	bool togglev;
 public :

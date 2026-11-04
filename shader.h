@@ -2,6 +2,25 @@
 
 #include "predef.h"
 
+#define MAX_LIGHT	2
+
+// 두께 기반 투과(sub surface scattering 근사) 재질
+struct SSSMaterial
+{
+	Color albedo;
+	Color sigma;		// 채널별 소광계수 (정규화 두께 1 = 모델 bounding box 대각선의 1/4)
+	float wrap;			// wrap diffuse : 명암 경계를 부드럽게
+	float distortion;	// 투과 방향을 노멀 쪽으로 왜곡하는 정도
+	int   transPower;	// 투과 lobe 날카로움
+	float transScale;	// 투과 세기
+	float transAmbient;	// 시선과 무관하게 얇은 부분이 빛나는 정도
+	float F0;			// 정면 반사율 (옥 n ≈ 1.66 → 0.06)
+	int   specpower;
+	bool  useTexture;	// true면 albedo에 텍스처를 곱한다
+
+	SSSMaterial();
+};
+
 class Shader
 {
 public:
@@ -14,20 +33,23 @@ public:
 	MAT resultTM;	// view * projection * viewport
 	MAT mvp;		// world * resultTM (setWorld에서 프레임당 1회 계산)
 
-	Light light;
+	Light light[MAX_LIGHT];
+	int lightnum;
 
 	Vec camerapos;
 
-	Color specolor;
-	float shine;
-	int specpower;	// 정수 지수 (반복 제곱으로 powf 대체)
+	SSSMaterial material;
+	Color transLUT[256];	// exp(-sigma * thickness), thickness 0~1
+	float invModelSize;
 	float Ka;
 
 public :
 	Shader();
 	~Shader();
 
-	void setLight(const Vec& pos, const Vec& at, const Color& C, float _shine);
+	void setLight(int idx, const Vec& pos, const Vec& at, const Color& C);
+	void setMaterial(const SSSMaterial& mat);
+	void setModelSize(float size);
 
 	void setWorld(const MAT& mat);
 	void setView(const Vec& pos, const Vec& at, const Vec& up);
@@ -40,5 +62,6 @@ public :
 
 	Vertex vertexShader(const Vertex& vtx);
 
-	Color pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo) const;
+	// thickness : 시선 방향 두께를 모델 크기로 정규화한 값 (0~1)
+	Color pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo, float thickness) const;
 };

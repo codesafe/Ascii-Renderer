@@ -1,4 +1,4 @@
-#ifndef MODEL_H
+﻿#ifndef MODEL_H
 #define MODEL_H
 
 #include "predef.h"
@@ -11,6 +11,7 @@ public:
 	int normalnum;
 	int facenum;
 	int uvnum;
+	float size;		// bounding box 대각선 길이
 
 	Vec* vertex;
 	Vec* normal;

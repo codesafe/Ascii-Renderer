@@ -1,4 +1,5 @@
-#include "predef.h"
+﻿#include "predef.h"
+#include <cmath>
 #include "model.h"
 
 Model::Model()
@@ -7,6 +8,7 @@ Model::Model()
 	normalnum = 0;
 	facenum = 0;
 	uvnum = 0;
+	size = 1.0f;
 	vertex = nullptr;
 	normal = nullptr;
 	uv = nullptr;
@@ -35,6 +37,18 @@ bool Model::LoadModel(const char* fname)
 	vertex = new Vec[vertexnum];
 	for (i = 0; i < vertexnum; i++)
 		ret = fscanf(fp, "%s %f %f %f", dummy, &vertex[i].x, &vertex[i].y, &vertex[i].z);
+
+	if (vertexnum > 0)
+	{
+		Vec bmin = vertex[0], bmax = vertex[0];
+		for (i = 1; i < vertexnum; i++)
+		{
+			bmin = Vec(min(bmin.x, vertex[i].x), min(bmin.y, vertex[i].y), min(bmin.z, vertex[i].z));
+			bmax = Vec(max(bmax.x, vertex[i].x), max(bmax.y, vertex[i].y), max(bmax.z, vertex[i].z));
+		}
+		Vec d = bmax - bmin;
+		size = sqrtf(d.dot(d));
+	}
 
 	// uv
 	ret = fscanf(fp, "%d", &uvnum);

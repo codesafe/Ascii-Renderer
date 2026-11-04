@@ -5,6 +5,7 @@
 #include <memory.h>
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 
 #include "raster.h"
 #include "color.h"
@@ -13,6 +14,7 @@
 #define PERSPETIVE_CORRECT
 #define BILINEAR_TEXTURE
 #define LIGHTING
+//#define DRAW_THICKNESS	// 두께 디버그 : 얇을수록 밝게 출력
 
 
 Raster::Raster()
@@ -20,6 +22,7 @@ Raster::Raster()
 	togglev = false;
 	screenbuffer = nullptr;
 	zbuffer = nullptr;
+	backW = nullptr;
 	texture = nullptr;
 }
 
@@ -27,6 +30,7 @@ Raster::~Raster()
 {
 	delete[] screenbuffer;
 	delete[] zbuffer;
+	delete[] backW;
 
 	if (texture)
 	{
@@ -40,6 +44,7 @@ void Raster::init()
 {
 	screenbuffer = new unsigned int[SCREEN_XSIZE * SCREEN_YSIZE];
 	zbuffer = new float[SCREEN_XSIZE * SCREEN_YSIZE];
+	backW = new float[SCREEN_XSIZE * SCREEN_YSIZE];
 	//texture = loadtexture("texture.bmp");
 	texture = loadtexture("gold.bmp");
 }
@@ -48,6 +53,7 @@ void Raster::clearscreen()
 {
 	memset((char*)screenbuffer, 0, sizeof(int) * SCREEN_XSIZE * SCREEN_YSIZE);
 	std::fill(zbuffer, zbuffer + SCREEN_XSIZE * SCREEN_YSIZE, 1.0f); // 0(near) ~ 1(far)
+	std::fill(backW, backW + SCREEN_XSIZE * SCREEN_YSIZE, FLT_MAX);
 }
 
 unsigned int* Raster::getscreenbuffer()
@@ -159,7 +165,10 @@ ScreenVertex Raster::project(const Vec& clippos, const Vec& worldpos, const Vec&
 	return sv;
 }
 
-void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3)
+// 삼각형 내부 픽셀마다 pixel(idx, b0, b1, b2)를 호출한다. (b0~b2 : 무게중심 좌표)
+// 앞면(부호 면적 > 0)만 그리므로 뒷면을 그리려면 정점 순서를 바꿔서 넘긴다.
+template <class PixelFunc>
+static void rasterize(const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3, PixelFunc pixel)
 {
 	// near plane 뒤에 있는 정점이 있으면 버린다 (clipping 미구현)
 	if (v1.w < (float)MIN_Z || v2.w < (float)MIN_Z || v3.w < (float)MIN_Z)
@@ -170,7 +179,7 @@ void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVe
 	Vec p3(v3.x, v3.y, v3.z);
 
 	// back face cull : 2D 부호 면적이 음수(또는 0)면 뒷면/퇴화 삼각형
-	float area = edge(p1, p2, p3);
+	float area = Raster::edge(p1, p2, p3);
 	if (area <= 0)
 		return;
 
@@ -198,9 +207,9 @@ void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVe
 	float A2 = p2.y - p1.y, B2 = -(p2.x - p1.x);
 
 	Vec start((float)minx, (float)miny, 0, 1);
-	float w0row = edge(p2, p3, start);
-	float w1row = edge(p3, p1, start);
-	float w2row = edge(p1, p2, start);
+	float w0row = Raster::edge(p2, p3, start);
+	float w1row = Raster::edge(p3, p1, start);
+	float w2row = Raster::edge(p1, p2, start);
 
 	for (int y = miny; y < maxy; y++)
 	{
@@ -218,28 +227,7 @@ void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVe
 			if (w0 >= 0 && w1 >= 0 && w2 >= 0)
 			{
 				draw = true;
-
-				float b0 = w0 * invArea;
-				float b1 = w1 * invArea;
-				float b2 = w2 * invArea;
-
-				// early-z : 가려진 픽셀은 텍스처/라이팅 계산 전에 버린다
-				float z = p1.z * b0 + p2.z * b1 + p3.z * b2;
-				if (z >= zbuffer[idx])
-					continue;
-
-				float w = 1.0f / (v1.rhw * b0 + v2.rhw * b1 + v3.rhw * b2);
-
-				float u = (v1.uv.u * b0 + v2.uv.u * b1 + v3.uv.u * b2) * w;
-				float v = (v1.uv.v * b0 + v2.uv.v * b1 + v3.uv.v * b2) * w;
-
-				Color albedo = readtexel(u, v);
-				Vec N = (v1.normal * b0 + v2.normal * b1 + v3.normal * b2) * w;
-				N.norm();
-				Vec W = (v1.worldpos * b0 + v2.worldpos * b1 + v3.worldpos * b2) * w;
-
-				unsigned int color = shader.pixelShader(N, W, albedo);
-				writepixel(screenbuffer, zbuffer, idx, z, (int)color);
+				pixel(idx, w0 * invArea, w1 * invArea, w2 * invArea);
 			}
 			else if(draw == true)
 				break;
@@ -249,6 +237,58 @@ void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVe
 		w1row += B1;
 		w2row += B2;
 	}
+}
+
+// 뒷면 깊이 패스 : 픽셀마다 가장 가까운 뒷면의 선형 깊이(w)를 기록한다.
+// 닫힌 메시에서는 시선을 따라 앞면 -> 뒷면이 번갈아 나오므로
+// (가장 가까운 뒷면 - 보이는 앞면)이 첫 번째 덩어리의 두께가 된다.
+void Raster::drawBackDepth(const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3)
+{
+	// 정점 순서를 뒤집어 뒷면의 부호 면적을 양수로 만든다
+	rasterize(v1, v3, v2, [&](int idx, float b0, float b1, float b2)
+	{
+		// rasterize에 넘긴 순서(v1, v3, v2)에 맞춘 가중치
+		float w = 1.0f / (v1.rhw * b0 + v3.rhw * b1 + v2.rhw * b2);
+		if (w < backW[idx])
+			backW[idx] = w;
+	});
+}
+
+void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3)
+{
+	rasterize(v1, v2, v3, [&](int idx, float b0, float b1, float b2)
+	{
+		// early-z : 가려진 픽셀은 텍스처/라이팅 계산 전에 버린다
+		float z = v1.z * b0 + v2.z * b1 + v3.z * b2;
+		if (z >= zbuffer[idx])
+			return;
+
+		float w = 1.0f / (v1.rhw * b0 + v2.rhw * b1 + v3.rhw * b2);
+
+		// 시선 방향 두께 (모델 크기로 정규화). 뒷면이 없으면(열린 메시) 불투명 처리
+		float back = backW[idx];
+		float thickness = back == FLT_MAX ? 1.0f : saturate((back - w) * shader.invModelSize);
+
+#ifdef DRAW_THICKNESS
+		int g = (int)((1.0f - thickness) * 255.f);
+		writepixel(screenbuffer, zbuffer, idx, z, PACK_RGB(g, g, g));
+#else
+		Color albedo = shader.material.albedo;
+		if (shader.material.useTexture)
+		{
+			float u = (v1.uv.u * b0 + v2.uv.u * b1 + v3.uv.u * b2) * w;
+			float v = (v1.uv.v * b0 + v2.uv.v * b1 + v3.uv.v * b2) * w;
+			albedo = albedo * readtexel(u, v);
+		}
+
+		Vec N = (v1.normal * b0 + v2.normal * b1 + v3.normal * b2) * w;
+		N.norm();
+		Vec W = (v1.worldpos * b0 + v2.worldpos * b1 + v3.worldpos * b2) * w;
+
+		unsigned int color = shader.pixelShader(N, W, albedo, thickness);
+		writepixel(screenbuffer, zbuffer, idx, z, (int)color);
+#endif
+	});
 }
 
 int Raster::gettexturepixel(int x, int y)

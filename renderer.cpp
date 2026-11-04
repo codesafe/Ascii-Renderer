@@ -1,6 +1,7 @@
 ﻿#include "renderer.h"
 
 #define USE_DRAGON
+#define USE_JADE
 
 
 Renderer::Renderer()
@@ -25,6 +26,8 @@ void Renderer::init()
 	clipPos.resize(model.vertexnum);
 	worldPos.resize(model.vertexnum);
 	worldNormal.resize(model.normalnum);
+	screenVerts.resize(model.facenum * 3);
+	shader.setModelSize(model.size);
 
 	float aspect = (float)SCREEN_XSIZE / (float)SCREEN_YSIZE;
 	float fov = 30.f;
@@ -43,11 +46,35 @@ void Renderer::init()
 	shader.setProjection(fov * _DEGREE, aspect, MIN_Z, MAX_Z);
 	shader.setViewport(0, 0, SCREEN_XSIZE, SCREEN_YSIZE, 0, 1);
 
+#ifdef USE_JADE
+	// 옥 : 녹색이 가장 멀리 투과하고, 표면은 연마되어 하이라이트가 날카롭다
+	SSSMaterial jade;
+	jade.albedo = Color(0.30f, 0.70f, 0.45f);
+	jade.sigma = Color(9.0f, 2.5f, 6.0f);
+	jade.wrap = 0.4f;
+	jade.distortion = 0.2f;
+	jade.transPower = 4;
+	jade.transScale = 2.0f;
+	jade.transAmbient = 0.1f;
+	jade.F0 = 0.06f;
+	jade.specpower = 300;
+	jade.useTexture = false;
+	shader.setMaterial(jade);
+
+	// 역광(투과용) + 약한 앞쪽 보조광
+	shader.setLight(0, Vec(2, 4, 15), Vec(0, 0, 0), Color(1.0f, 0.95f, 0.85f));
+	shader.setLight(1, Vec(-6, 4, -10), Vec(0, 0, 0), Color(0.25f, 0.28f, 0.28f));
+#else
+	SSSMaterial mat;
+	mat.specpower = 40;
+	shader.setMaterial(mat);
+
 	Vec lpos = Vec(4, -3, -3.0f);
 #ifdef USE_DRAGON
-	shader.setLight(lpos, Vec(0,0,0), Color(1, 0.5f, 0.4f), 512);
+	shader.setLight(0, lpos, Vec(0,0,0), Color(1, 0.5f, 0.4f));
 #else
-	shader.setLight(lpos, Vec(0, 0, 0), Color(1, 0, 0), 20);
+	shader.setLight(0, lpos, Vec(0, 0, 0), Color(1, 0, 0));
+#endif
 #endif
 }
 
@@ -64,9 +91,9 @@ void Renderer::render()
 	Identity(&rotx);
 	Identity(&roty);
 	Identity(&rotz);
-	MatrixRotationX(&rotx, r * _DEGREE);
+	//MatrixRotationX(&rotx, r * _DEGREE);
 	MatrixRotationY(&roty, r * _DEGREE);
-	MatrixRotationY(&rotz, r * _DEGREE);
+	//MatrixRotationY(&rotz, r * _DEGREE);
 	r += 0.5f;
 
 	shader.setWorld(rotx * roty * rotz);
@@ -87,17 +114,21 @@ void Renderer::render()
 	for (int i = 0; i < model.normalnum; i++)
 		worldNormal[i] = shader.transformNormal(model.normal[i]);
 
+	for (int i = 0; i < model.facenum * 3; i++)
+	{
+		const Face& f = model.face[i];
+		screenVerts[i] = Raster::project(clipPos[f.vertex], worldPos[f.vertex], worldNormal[f.normal], model.uv[f.uv]);
+	}
+
+	// back pass : 뒷면 깊이를 먼저 채워 두면 main pass 셰이딩 시점에 두께를 바로 알 수 있다
+	for (int i = 0; i < model.facenum * 3; i+=3)
+		raster.drawBackDepth(screenVerts[i + 2], screenVerts[i + 1], screenVerts[i + 0]);
+
+	// main pass
 	for (int i = 0; i < model.facenum * 3; i+=3)
 	{
-		ScreenVertex sv[3];
-		for (int k = 0; k < 3; k++)
-		{
-			const Face& f = model.face[i + k];
-			sv[k] = Raster::project(clipPos[f.vertex], worldPos[f.vertex], worldNormal[f.normal], model.uv[f.uv]);
-		}
-
 		//raster.drawTriangleOutline(v3, v2, v1, 0xffffffff);
-		raster.drawtriangle(shader, sv[2], sv[1], sv[0]);
+		raster.drawtriangle(shader, screenVerts[i + 2], screenVerts[i + 1], screenVerts[i + 0]);
 	}
 
 	//raster.postprocess();

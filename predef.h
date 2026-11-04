@@ -91,13 +91,10 @@ struct Color
 		a = 1;
 	}
 
+	// HDR : 덧셈에서는 자르지 않고 최종 변환(operator unsigned int)에서만 saturate 한다
 	Color operator +(const Color& x) const
 	{
-		float _r = r + x.r > 1 ? 1 : r + x.r;
-		float _g = g + x.g > 1 ? 1 : g + x.g;
-		float _b = b + x.b > 1 ? 1 : b + x.b;
-
-		return Color(_r, _g, _b);
+		return Color(r + x.r, g + x.g, b + x.b);
 	}
 
 	Color operator *(const float x) const
