@@ -5,6 +5,7 @@
 #include <memory.h>
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 
 #include "raster.h"
 #include "color.h"
@@ -20,28 +21,22 @@ Raster::Raster()
 	togglev = false;
 	screenbuffer = nullptr;
 	zbuffer = nullptr;
-	texture = nullptr;
+	shadowmap = nullptr;
 }
 
 Raster::~Raster()
 {
 	delete[] screenbuffer;
 	delete[] zbuffer;
-
-	if (texture)
-	{
-		delete[] texture->image;
-		delete[] texture->texels;
-		delete texture;
-	}
+	delete[] shadowmap;
 }
 
 void Raster::init()
 {
 	screenbuffer = new unsigned int[SCREEN_XSIZE * SCREEN_YSIZE];
 	zbuffer = new float[SCREEN_XSIZE * SCREEN_YSIZE];
-	//texture = loadtexture("texture.bmp");
-	texture = loadtexture("gold.bmp");
+	shadowmap = new float[SHADOW_SIZE * SHADOW_SIZE];
+	clearshadow();
 }
 
 void Raster::clearscreen()
@@ -159,7 +154,7 @@ ScreenVertex Raster::project(const Vec& clippos, const Vec& worldpos, const Vec&
 	return sv;
 }
 
-void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3)
+void Raster::drawtriangle(Shader& shader, const TEXTURE* texture, const ScreenVertex& v1, const ScreenVertex& v2, const ScreenVertex& v3)
 {
 	// near plane 뒤에 있는 정점이 있으면 버린다 (clipping 미구현)
 	if (v1.w < (float)MIN_Z || v2.w < (float)MIN_Z || v3.w < (float)MIN_Z)
@@ -233,7 +228,7 @@ void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVe
 				float u = (v1.uv.u * b0 + v2.uv.u * b1 + v3.uv.u * b2) * w;
 				float v = (v1.uv.v * b0 + v2.uv.v * b1 + v3.uv.v * b2) * w;
 
-				Color albedo = readtexel(u, v);
+				Color albedo = readtexel(texture, u, v);
 				Vec N = (v1.normal * b0 + v2.normal * b1 + v3.normal * b2) * w;
 				N.norm();
 				Vec W = (v1.worldpos * b0 + v2.worldpos * b1 + v3.worldpos * b2) * w;
@@ -251,7 +246,74 @@ void Raster::drawtriangle(Shader& shader, const ScreenVertex& v1, const ScreenVe
 	}
 }
 
-int Raster::gettexturepixel(int x, int y)
+// 비어 있는 texel은 FLT_MAX : 광원 frustum의 far(z=1)보다 먼 수신자(바닥)도 그림자 판정이 되도록
+void Raster::clearshadow()
+{
+	std::fill(shadowmap, shadowmap + SHADOW_SIZE * SHADOW_SIZE, FLT_MAX);
+}
+
+// shadow pass : 입력은 이미 shadow map texel 공간 (x,y : 0~SHADOW_SIZE, z : 0~1)
+// orthographic이라 w = 1 -> 원근 보정 없이 z를 선형 보간한다.
+// 뒷면(광원을 등진 면)만 기록한다. 앞면의 depth와 비교 대상이 떨어져 있어 shadow acne가 거의 생기지 않는다.
+void Raster::drawdepth(const Vec& p1, const Vec& _p2, const Vec& _p3)
+{
+	// 메인 패스와 같은 호출 순서에서 area > 0 이 앞면이므로 area < 0 인 면만 남기고 순서를 뒤집는다
+	float area = edge(p1, _p2, _p3);
+	if (area >= 0)
+		return;
+
+	const Vec& p2 = _p3;
+	const Vec& p3 = _p2;
+	area = -area;
+
+	int minx = (int)floorf(Min(p1.x, p2.x, p3.x));
+	int maxx = (int)ceilf(Max(p1.x, p2.x, p3.x)) + 1;
+	int miny = (int)floorf(Min(p1.y, p2.y, p3.y));
+	int maxy = (int)ceilf(Max(p1.y, p2.y, p3.y)) + 1;
+
+	minx = minx < 0 ? 0 : minx;
+	miny = miny < 0 ? 0 : miny;
+	maxx = maxx > SHADOW_SIZE ? SHADOW_SIZE : maxx;
+	maxy = maxy > SHADOW_SIZE ? SHADOW_SIZE : maxy;
+
+	if (minx >= maxx || miny >= maxy)
+		return;
+
+	float invArea = 1.0f / area;
+
+	float A0 = p3.y - p2.y, B0 = -(p3.x - p2.x);
+	float A1 = p1.y - p3.y, B1 = -(p1.x - p3.x);
+	float A2 = p2.y - p1.y, B2 = -(p2.x - p1.x);
+
+	Vec start((float)minx, (float)miny, 0, 1);
+	float w0row = edge(p2, p3, start);
+	float w1row = edge(p3, p1, start);
+	float w2row = edge(p1, p2, start);
+
+	for (int y = miny; y < maxy; y++)
+	{
+		float w0 = w0row;
+		float w1 = w1row;
+		float w2 = w2row;
+		int idx = minx + y * SHADOW_SIZE;
+
+		for (int x = minx; x < maxx; x++, idx++, w0 += A0, w1 += A1, w2 += A2)
+		{
+			if (w0 >= 0 && w1 >= 0 && w2 >= 0)
+			{
+				float z = (p1.z * w0 + p2.z * w1 + p3.z * w2) * invArea;
+				if (z < shadowmap[idx])
+					shadowmap[idx] = z;
+			}
+		}
+
+		w0row += B0;
+		w1row += B1;
+		w2row += B2;
+	}
+}
+
+int Raster::gettexturepixel(const TEXTURE* texture, int x, int y)
 {
 	x = x < 0 ? 0 : x;
 	x = x >= texture->w ? texture->w - 1 : x;
@@ -261,8 +323,11 @@ int Raster::gettexturepixel(int x, int y)
 	return (int)texture->texels[y * texture->w + x];
 }
 
-Color Raster::readtexel(float u, float v)
+Color Raster::readtexel(const TEXTURE* texture, float u, float v)
 {
+	if (texture == nullptr)
+		return Color(1.0f, 1.0f, 1.0f);
+
 #ifdef BILINEAR_TEXTURE
 	float fx = u * texture->w;
 	float fy = v * texture->h;
@@ -307,7 +372,7 @@ Color Raster::readtexel(float u, float v)
 #else
 	int x = (int)(u * texture->w);
 	int y = (int)(v * texture->h);
-	return Color(gettexturepixel(x, y));
+	return Color(gettexturepixel(texture, x, y));
 #endif
 }
 
@@ -359,6 +424,16 @@ TEXTURE* Raster::loadtexture(const char* fname)
 	}
 
 	return pTexture;
+}
+
+void Raster::freetexture(TEXTURE* texture)
+{
+	if (texture == nullptr)
+		return;
+
+	delete[] texture->image;
+	delete[] texture->texels;
+	delete texture;
 }
 
 int Raster::getpoint(int x, int y)

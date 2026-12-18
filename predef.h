@@ -11,10 +11,13 @@
 #define _DEGREE		(3.141592f / 180.0f)
 
 //#define SCREEN_XSIZE	640
-#define SCREEN_XSIZE	230
+#define SCREEN_XSIZE	320
 #define SCREEN_YSIZE	(int)(SCREEN_XSIZE * 0.5625f)
 #define MIN_Z		0.1
 #define MAX_Z		300
+
+// 광원 시점 depth map 해상도 (화면이 230x129라 256이면 충분)
+#define SHADOW_SIZE		256
 
 #define ASCII_XSIZE		160
 #define ASCII_YSIZE		40

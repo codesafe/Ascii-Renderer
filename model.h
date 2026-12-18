@@ -21,6 +21,7 @@ public:
 	~Model();
 
 	bool LoadModel(const char* fname);
+	void CreatePlane(float cx, float cz, float halfsize, float y, int div, float uvscale);
 	Vec GetVertex(int idx);
 	Vec GetNormal(int idx);
 	UV GetUV(int idx);

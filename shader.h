@@ -23,12 +23,19 @@ public:
 	int specpower;	// 정수 지수 (반복 제곱으로 powf 대체)
 	float Ka;
 
+	// shadow map
+	const float* shadowmap;
+	MAT lightTM;		// world -> shadow map texel 공간 (light view * ortho * viewport)
+	float shadowbias;	// depth(0~1) 단위
+	bool useshadow;
+
 public :
 	Shader();
 	~Shader();
 
 	void setLight(const Vec& pos, const Vec& at, const Color& C, float _shine);
 
+	void setShadow(const MAT& _lightTM, const float* map, float bias);
 	void setWorld(const MAT& mat);
 	void setView(const Vec& pos, const Vec& at, const Vec& up);
 	void setProjection(float fovy, float aspect, float n, float f);
@@ -40,5 +47,6 @@ public :
 
 	Vertex vertexShader(const Vertex& vtx);
 
+	float shadowFactor(const Vec& worldpos) const;	// 0(그림자) ~ 1(빛)
 	Color pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo) const;
 };

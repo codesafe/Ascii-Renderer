@@ -13,6 +13,12 @@ private:
 
 	Raster raster;
 	Model model;
+	Model ground;		// 바닥 plane
+
+	TEXTURE* modeltex;
+	TEXTURE* floortex;
+
+	MAT lightTM;	// world -> shadow map texel 공간
 
 	MAT view;
 	MAT proj;
@@ -27,6 +33,11 @@ private:
 	std::vector<Vec> worldNormal;
 
 	bool togglev;
+
+	void drawModel(const Model& m, const MAT& world, const TEXTURE* tex);
+	void drawShadow(const Model& m, const MAT& world);
+	void setupShadow();
+
 public :
 
 	Renderer();

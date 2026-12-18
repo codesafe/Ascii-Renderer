@@ -154,7 +154,7 @@ struct MAT
 		return pOut;
 	}
 
-	Vec operator*(const Vec& v)
+	Vec operator*(const Vec& v) const
 	{
 		Vec out;
  		out.x = v.x * _11 + v.y * _21 + v.z * _31 + _41;
@@ -179,6 +179,7 @@ void MatrixRotationZ(MAT* pOut, float rad);
 void MatrixLookAtLH(MAT* out, const Vec& eye, const Vec& at, const Vec& up);
 void MatrixPerspectiveFovLH(MAT* out, float fovY, float aspect, float zn, float zf);
 void MatrixPerspectiveFovRH(MAT* out, float fovY, float aspect, float zn, float zf);
+void MatrixOrthoLH(MAT* out, float w, float h, float zn, float zf);
 
 void MatrixSetViewPort(MAT* out, float x, float y, float w, float h, float minz, float maxz);
 void Transform_Homogenize(Vec* out, Vec& in, float x, float y, float w, float h);

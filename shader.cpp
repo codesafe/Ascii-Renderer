@@ -24,6 +24,11 @@ Shader::Shader()
 	shine = 1;
 	specpower = 1;
 	Ka = 0.3f;
+
+	Identity(&lightTM);
+	shadowmap = nullptr;
+	shadowbias = 0.0f;
+	useshadow = false;
 }
 
 Shader::~Shader()
@@ -42,6 +47,52 @@ void Shader::setLight(const Vec& pos, const Vec& at, const Color& C, float _shin
 	specpower = (int)(shine * 2 + 0.5f);
 #else
 	specpower = (int)(shine + 0.5f);
+#endif
+}
+
+void Shader::setShadow(const MAT& _lightTM, const float* map, float bias)
+{
+	lightTM = _lightTM;
+	shadowmap = map;
+	shadowbias = bias;
+}
+
+// Percent Closer Filtering (PCF) : 주변 9 texel 중 빛을 받는 비율
+// 3x3 PCF : 주변 9 texel 중 빛을 받는 비율
+float Shader::shadowFactor(const Vec& worldpos) const
+{
+	if (!useshadow || shadowmap == nullptr)
+		return 1.0f;
+
+	Vec p = lightTM * worldpos;
+	int cx = Round(p.x);
+	int cy = Round(p.y);
+
+	// 광원 frustum 밖은 caster가 없으므로 빛을 받는다
+	if (cx < 0 || cy < 0 || cx >= SHADOW_SIZE || cy >= SHADOW_SIZE)
+		return 1.0f;
+
+#if 0
+	// PCF 없이 단순 비교
+	float ref = p.z - shadowbias;
+	const float* v = shadowmap + cy * SHADOW_SIZE + cx;
+	return ref <= v[0] ? 1 : 0;
+#else
+	int lit = 0;
+	for (int dy = -1; dy <= 1; dy++)
+	{
+		int y = cy + dy;
+		y = y < 0 ? 0 : (y >= SHADOW_SIZE ? SHADOW_SIZE - 1 : y);
+		const float* row = shadowmap + y * SHADOW_SIZE;
+		for (int dx = -1; dx <= 1; dx++)
+		{
+			int x = cx + dx;
+			x = x < 0 ? 0 : (x >= SHADOW_SIZE ? SHADOW_SIZE - 1 : x);
+			if (ref <= row[x])
+				lit++;
+		}
+	}
+	return lit * (1.0f / 9.0f);
 #endif
 }
 
@@ -115,6 +166,10 @@ Color Shader::pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo
 	if (NdotL <= 0.0f)
 		return ambient;	// 빛을 등진 면은 diffuse/specular 없음
 
+	float shadow = shadowFactor(worldpos);
+	if (shadow <= 0.0f)
+		return ambient;
+
 	Color diffuse = light.color * albedo * NdotL;
 	Color specular;
 
@@ -133,5 +188,5 @@ Color Shader::pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo
 
 #endif
 
-	return ambient + diffuse + specular;
+	return ambient + (diffuse + specular) * shadow;
 }

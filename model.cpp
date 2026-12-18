@@ -77,6 +77,62 @@ bool Model::LoadModel(const char* fname)
 	return true;
 }
 
+// XZ plane at height y, facing +Y. (div x div) grid of quads, 2 triangles each.
+// Faces use the same winding as the OBJ files (CCW seen from the front).
+void Model::CreatePlane(float cx, float cz, float halfsize, float y, int div, float uvscale)
+{
+	delete[] vertex;
+	delete[] normal;
+	delete[] uv;
+	delete[] face;
+
+	const int n = div + 1;
+	vertexnum = n * n;
+	uvnum = n * n;
+	normalnum = 1;
+	facenum = div * div * 2;
+
+	vertex = new Vec[vertexnum];
+	uv = new UV[uvnum];
+	normal = new Vec[normalnum];
+	face = new Face[facenum * 3];
+
+	normal[0] = Vec(0, 1, 0, 0);
+
+	const float size = halfsize * 2.0f;
+	for (int j = 0; j < n; j++)
+	{
+		for (int i = 0; i < n; i++)
+		{
+			float s = (float)i / div;
+			float t = (float)j / div;
+			vertex[j * n + i] = Vec(cx - halfsize + s * size, y, cz - halfsize + t * size);
+			uv[j * n + i].u = s * uvscale;
+			uv[j * n + i].v = t * uvscale;
+		}
+	}
+
+	int f = 0;
+	for (int j = 0; j < div; j++)
+	{
+		for (int i = 0; i < div; i++)
+		{
+			int i00 = j * n + i;		// (x0, z0)
+			int i10 = j * n + i + 1;	// (x1, z0)
+			int i01 = (j + 1) * n + i;	// (x0, z1)
+			int i11 = (j + 1) * n + i + 1;	// (x1, z1)
+
+			const int tri[6] = { i00, i01, i11, i00, i11, i10 };
+			for (int k = 0; k < 6; k++, f++)
+			{
+				face[f].vertex = tri[k];
+				face[f].uv = tri[k];
+				face[f].normal = 0;
+			}
+		}
+	}
+}
+
 Vec Model::GetVertex(int idx)
 {
 	int v = face[idx].vertex;

@@ -157,6 +157,16 @@ void MatrixPerspectiveFovLH(MAT* out, float fovY, float aspect, float zn, float 
 	out->_44 = 0;
 }
 
+// D3DXMatrixOrthoLH : view space -> NDC (x,y : -1~1, z : 0~1)
+void MatrixOrthoLH(MAT* out, float w, float h, float zn, float zf)
+{
+	Identity(out);
+	out->_11 = 2.0f / w;
+	out->_22 = 2.0f / h;
+	out->_33 = 1.0f / (zf - zn);
+	out->_43 = -zn / (zf - zn);
+}
+
 void MatrixPerspectiveFovRH(MAT* out, float fovY, float aspect, float zn, float zf)
 {
 // 	float tanfov = (float)tan(fovY * 0.5f);
