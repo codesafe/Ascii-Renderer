@@ -29,6 +29,11 @@ public:
 	float shadowbias;	// depth(0~1) 단위
 	bool useshadow;
 
+	// cel shading : 오브젝트별 설정 (drawModel 전에 지정)
+	bool userim;		// 바닥처럼 rim이 어색한 오브젝트는 끈다
+	bool useflat;		// albedo 대신 flatcolor 사용
+	Color flatcolor;
+
 public :
 	Shader();
 	~Shader();
@@ -48,5 +53,6 @@ public :
 	Vertex vertexShader(const Vertex& vtx);
 
 	float shadowFactor(const Vec& worldpos) const;	// 0(그림자) ~ 1(빛)
+	static float celBand(float x);	// 0~1 조명값 -> band 단계
 	Color pixelShader(const Vec& N, const Vec& worldpos, const Color& albedo) const;
 };

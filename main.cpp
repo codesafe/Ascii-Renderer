@@ -122,6 +122,11 @@ bool LTimer::isPaused()
 
 int main(int argc, char* argv[])
 {
+#ifdef ASCII_FORCE_CONHOST
+	if (AsciiRaster::relaunchInConhost())
+		return 0;
+#endif
+
 	Renderer renderer;
 	renderer.init();
 
@@ -143,6 +148,11 @@ int main(int argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
+#if defined(ASCII_RENDER) && defined(ASCII_FORCE_CONHOST)
+	if (AsciiRaster::relaunchInConhost())
+		return 0;
+#endif
+
 	srand((unsigned)time(NULL));
 
 	SDL_Init(SDL_INIT_VIDEO);

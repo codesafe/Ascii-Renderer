@@ -13,14 +13,19 @@
 //#define SCREEN_XSIZE	640
 #define SCREEN_XSIZE	320
 #define SCREEN_YSIZE	(int)(SCREEN_XSIZE * 0.5625f)
-#define MIN_Z		0.1
-#define MAX_Z		300
+#define MIN_Z		0.1f
+#define MAX_Z		300.f
 
 // 광원 시점 depth map 해상도 (화면이 230x129라 256이면 충분)
 #define SHADOW_SIZE		256
 
-#define ASCII_XSIZE		160
-#define ASCII_YSIZE		40
+// ASCII 출력 : 글자 1개 = 가로 1px x 세로 2px (글꼴 세로:가로가 약 2:1이므로 비율 유지)
+// 콘솔이 이 크기를 다 못 주면 실제 콘솔 크기에 맞춰 렌더한다
+#define ASCII_XSIZE		SCREEN_XSIZE
+#define ASCII_YSIZE		(SCREEN_YSIZE / 2)
+#define ASCII_FONT_HEIGHT	6		// 글꼴 높이(px). conhost에서만 적용 (Windows Terminal은 Ctrl + - 로 직접 축소)
+#define ASCII_FONT_NAME		L"Consolas"
+#define ASCII_FORCE_CONHOST		// Windows Terminal에서 실행되면 글꼴을 줄일 수 있는 conhost로 다시 실행한다 (디버깅할 땐 끌 것)
 
 #ifndef max
 #define max(a,b)            (((a) > (b)) ? (a) : (b))
@@ -38,6 +43,20 @@
 
 
 //#define DRAW_DEPTH
+
+// cel shading
+#define CEL_SHADING			// 조명을 몇 단계 band로 끊는다 (끄면 Blinn-Phong)
+#define CEL_RIM				// 실루엣 가장자리 rim light
+#define CEL_OUTLINE			// 화면 공간 depth/normal/ID edge 검출 외곽선
+//#define CEL_FLAT_COLOR	// 드래곤에 텍스처 대신 단색 사용
+
+// 배경색 : 검은 외곽선이 실루엣에서도 보이도록 어둡지 않은 색
+#define BG_COLOR		PACK_RGB(110u, 140u, 180u)
+
+// object ID (외곽선 판정용)
+#define OBJ_NONE	0
+#define OBJ_MODEL	1
+#define OBJ_FLOOR	2
 //#define ASCII_RENDER
 //#define ASCII_RENDER_ONLY
 

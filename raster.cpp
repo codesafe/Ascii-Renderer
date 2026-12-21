@@ -15,6 +15,11 @@
 #define BILINEAR_TEXTURE
 #define LIGHTING
 
+// 외곽선 판정 기준
+#define OUTLINE_DEPTH		0.04f		// 이웃 픽셀과의 선형 depth 차이 비율 (4%)
+#define OUTLINE_NORMAL		0.5f		// 이웃 픽셀과의 normal 내적 (cos 60도)
+#define OUTLINE_COLOR		0x000000ff
+
 
 Raster::Raster()
 {
@@ -22,6 +27,10 @@ Raster::Raster()
 	screenbuffer = nullptr;
 	zbuffer = nullptr;
 	shadowmap = nullptr;
+	normalbuffer = nullptr;
+	idbuffer = nullptr;
+	edgemask = nullptr;
+	objectid = OBJ_NONE;
 }
 
 Raster::~Raster()
@@ -29,6 +38,9 @@ Raster::~Raster()
 	delete[] screenbuffer;
 	delete[] zbuffer;
 	delete[] shadowmap;
+	delete[] normalbuffer;
+	delete[] idbuffer;
+	delete[] edgemask;
 }
 
 void Raster::init()
@@ -36,13 +48,17 @@ void Raster::init()
 	screenbuffer = new unsigned int[SCREEN_XSIZE * SCREEN_YSIZE];
 	zbuffer = new float[SCREEN_XSIZE * SCREEN_YSIZE];
 	shadowmap = new float[SHADOW_SIZE * SHADOW_SIZE];
+	normalbuffer = new Vec[SCREEN_XSIZE * SCREEN_YSIZE];
+	idbuffer = new unsigned char[SCREEN_XSIZE * SCREEN_YSIZE];
+	edgemask = new unsigned char[SCREEN_XSIZE * SCREEN_YSIZE];
 	clearshadow();
 }
 
 void Raster::clearscreen()
 {
-	memset((char*)screenbuffer, 0, sizeof(int) * SCREEN_XSIZE * SCREEN_YSIZE);
+	std::fill(screenbuffer, screenbuffer + SCREEN_XSIZE * SCREEN_YSIZE, (unsigned int)BG_COLOR);
 	std::fill(zbuffer, zbuffer + SCREEN_XSIZE * SCREEN_YSIZE, 1.0f); // 0(near) ~ 1(far)
+	memset(idbuffer, OBJ_NONE, SCREEN_XSIZE * SCREEN_YSIZE);
 }
 
 unsigned int* Raster::getscreenbuffer()
@@ -235,6 +251,8 @@ void Raster::drawtriangle(Shader& shader, const TEXTURE* texture, const ScreenVe
 
 				unsigned int color = shader.pixelShader(N, W, albedo);
 				writepixel(screenbuffer, zbuffer, idx, z, (int)color);
+				normalbuffer[idx] = N;
+				idbuffer[idx] = objectid;
 			}
 			else if(draw == true)
 				break;
@@ -442,6 +460,69 @@ int Raster::getpoint(int x, int y)
 	if (y >= SCREEN_YSIZE || y < 0) return 0;
 
 	return screenbuffer[(int)x + (int)y * SCREEN_XSIZE];
+}
+
+// zbuffer(0~1, D3D 원근 투영 후 값) -> view space 거리
+// 원근 depth는 near 쪽에 몰려 있어 그대로 비교하면 먼 곳의 차이가 묻힌다
+static inline float lineardepth(float z)
+{
+	const float n = (float)MIN_Z;
+	const float f = (float)MAX_Z;
+	return n * f / (f - z * (f - n));
+}
+
+// 화면 공간 외곽선 : 오른쪽/아래 이웃과 비교해 차이가 큰 곳에 선을 긋는다
+//  - ID가 다르면     : 실루엣 (모델 vs 배경, 모델 vs 바닥)
+//  - depth 차이가 크면 : 모델이 자기 자신 앞에 겹친 곳
+//  - normal 차이가 크면 : 접힌 곳, 주름
+// 바닥/배경끼리는 선을 긋지 않는다. 선은 앞쪽(모델 쪽) 픽셀에 그린다.
+void Raster::outline()
+{
+	memset(edgemask, 0, SCREEN_XSIZE * SCREEN_YSIZE);
+
+	for (int y = 0; y < SCREEN_YSIZE; y++)
+	{
+		for (int x = 0; x < SCREEN_XSIZE; x++)
+		{
+			int idx = x + y * SCREEN_XSIZE;
+			int nb[2];
+			int count = 0;
+			if (x + 1 < SCREEN_XSIZE) nb[count++] = idx + 1;
+			if (y + 1 < SCREEN_YSIZE) nb[count++] = idx + SCREEN_XSIZE;
+
+			for (int k = 0; k < count; k++)
+			{
+				int nidx = nb[k];
+				unsigned char a = idbuffer[idx];
+				unsigned char b = idbuffer[nidx];
+				if (a != OBJ_MODEL && b != OBJ_MODEL)
+					continue;
+
+				if (a != b)
+				{
+					edgemask[a == OBJ_MODEL ? idx : nidx] = 1;
+					continue;
+				}
+
+				float da = lineardepth(zbuffer[idx]);
+				float db = lineardepth(zbuffer[nidx]);
+				if (fabsf(da - db) > OUTLINE_DEPTH * min(da, db))
+				{
+					edgemask[da < db ? idx : nidx] = 1;
+					continue;
+				}
+
+				if (normalbuffer[idx].dot(normalbuffer[nidx]) < OUTLINE_NORMAL)
+					edgemask[idx] = 1;
+			}
+		}
+	}
+
+	for (int i = 0; i < SCREEN_XSIZE * SCREEN_YSIZE; i++)
+	{
+		if (edgemask[i])
+			screenbuffer[i] = OUTLINE_COLOR;
+	}
 }
 
 void Raster::postprocess()

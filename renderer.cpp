@@ -209,12 +209,26 @@ void Renderer::render()
 
 	// 2) main pass
 	// 가까운 모델을 먼저 그려야 early-z로 바닥 픽셀을 많이 버린다
+	raster.setobjectid(OBJ_MODEL);
+	shader.userim = true;
+#ifdef CEL_FLAT_COLOR
+	shader.useflat = true;
+	shader.flatcolor = Color(1.0f, 0.72f, 0.2f);	// 금색 단색
+#endif
 	drawModel(model, modelWorld, modeltex);
+	shader.useflat = false;
 
 #ifdef USE_FLOOR
 	MAT identity;
 	Identity(&identity);
+	raster.setobjectid(OBJ_FLOOR);
+	shader.userim = false;	// 평면은 먼 쪽이 시선과 거의 수직이라 rim이 띠처럼 생긴다
 	drawModel(ground, identity, floortex);
+#endif
+
+#ifdef CEL_OUTLINE
+	// 3) 외곽선 : 모든 오브젝트를 그린 뒤 화면 공간에서 한 번
+	raster.outline();
 #endif
 
 	//raster.postprocess();

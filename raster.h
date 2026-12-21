@@ -12,6 +12,12 @@ private:
 	float* zbuffer;
 	float* shadowmap;	// light-space depth (SHADOW_SIZE x SHADOW_SIZE)
 
+	// per-pixel data for screen-space outline
+	Vec* normalbuffer;
+	unsigned char* idbuffer;
+	unsigned char* edgemask;
+	unsigned char objectid;	// written to idbuffer by drawtriangle
+
 
 public:
 	bool togglev;
@@ -22,6 +28,9 @@ public:
 	void init();
 	void clearscreen();
 	unsigned int* getscreenbuffer();
+
+	void setobjectid(unsigned char id) { objectid = id; }
+	void outline();
 
 	void clearshadow();
 	const float* getshadowmap() const { return shadowmap; }
